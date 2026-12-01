@@ -1,8 +1,10 @@
 package com.pingine.fleetpulse.integration;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
+import feign.RetryableException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -25,8 +27,10 @@ import java.util.Optional;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(classes = VehicleRegistryClientTest.TestApp.class)
 class VehicleRegistryClientTest {
@@ -68,6 +72,11 @@ class VehicleRegistryClientTest {
         registry.add("vehicle-registry.url", () -> "http://localhost:" + wireMock.port());
     }
 
+    @BeforeEach
+    void resetWireMock() {
+        wireMock.resetAll();
+    }
+
     @Test
     void returnsEnrichmentOnOk() {
         wireMock.stubFor(post(urlEqualTo("/enrichments"))
@@ -79,5 +88,15 @@ class VehicleRegistryClientTest {
 
         assertThat(result).isPresent();
         assertThat(result.get().getModel()).isEqualTo("MAN TGX");
+    }
+
+    @Test
+    void retriesRegistryServerError() {
+        wireMock.stubFor(post(urlEqualTo("/enrichments"))
+                .willReturn(aResponse().withStatus(503)));
+
+        assertThatThrownBy(() -> client.fetchEnrichment("v1"))
+                .isInstanceOf(RetryableException.class);
+        wireMock.verify(3, postRequestedFor(urlEqualTo("/enrichments")));
     }
 }
